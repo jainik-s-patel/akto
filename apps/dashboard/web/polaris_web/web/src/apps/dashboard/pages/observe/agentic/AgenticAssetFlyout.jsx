@@ -656,7 +656,7 @@ function McpComponentsView({ asset, onNavChange }) {
         let cancelled = false;
         (async () => {
             try {
-                const data = await agenticObserveApi.fetchAgenticMcpFlyoutData(collectionId);
+                const data = await agenticObserveApi.fetchMcpFlyoutData(collectionId);
                 if (cancelled) return;
                 const toolViolations = data.toolViolations || {};
                 setAllRows([
@@ -793,7 +793,7 @@ function AgentMcpToolsView({ asset, selectedMcp, agenticFlatData, goToList, onNa
         let cancelled = false;
         (async () => {
             try {
-                const data = await agenticObserveApi.fetchAgenticMcpFlyoutData(collectionId);
+                const data = await agenticObserveApi.fetchMcpFlyoutData(collectionId);
                 if (!cancelled) setMcpTools(data.tools || []);
             } catch {
                 if (!cancelled) setMcpTools([]);
@@ -866,7 +866,7 @@ function AgentComponentsView({ asset, onNavChange, onNavigateToAsset, agenticFla
         let cancelled = false;
         (async () => {
             try {
-                const data = await agenticObserveApi.fetchAgenticSkillsFlyoutData(collectionId);
+                const data = await agenticObserveApi.fetchSkillsFlyoutData(collectionId);
                 if (!cancelled) setSkills(data.skills || []);
             } catch {
                 if (!cancelled) setSkills([]);
@@ -1001,7 +1001,10 @@ function ViolationsTab({ asset }) {
         let cancelled = false;
         (async () => {
             try {
-                const rows = await agenticObserveApi.fetchAgenticViolations({ assetId: asset.id });
+                const rows = await agenticObserveApi.fetchAgenticViolations({
+                    apiCollectionIds: asset.collectionIds,
+                    assetId: asset.collectionIds?.length ? undefined : asset.id,
+                });
                 if (!cancelled) setViolations(rows);
             } catch {
                 if (!cancelled) setViolations([]);
@@ -1105,7 +1108,7 @@ export default function AgenticAssetFlyout({
         let cancelled = false;
         (async () => {
             try {
-                const data = await agenticObserveApi.fetchAgenticMcpFlyoutData(collectionId);
+                const data = await agenticObserveApi.fetchMcpFlyoutData(collectionId);
                 if (cancelled) return;
                 setMcpComponentCount(
                     (data.tools?.length || 0) + (data.resources?.length || 0) + (data.prompts?.length || 0)

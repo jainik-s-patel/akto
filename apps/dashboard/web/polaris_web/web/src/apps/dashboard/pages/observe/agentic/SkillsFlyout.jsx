@@ -362,7 +362,7 @@ export default function SkillsFlyout({ agent, device, show, onClose, onDeviceCli
         let cancelled = false;
         (async () => {
             try {
-                const data = await agenticObserveApi.fetchAgenticSkillsFlyoutData(collectionId);
+                const data = await agenticObserveApi.fetchSkillsFlyoutData(collectionId);
                 if (!cancelled) setAllSkills(data.skills || []);
             } catch {
                 if (!cancelled) setAllSkills([]);

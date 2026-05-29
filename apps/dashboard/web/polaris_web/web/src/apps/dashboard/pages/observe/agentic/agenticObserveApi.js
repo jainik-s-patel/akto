@@ -1,44 +1,31 @@
 import request from "@/util/request";
 import func from "@/util/func";
-
-function normalizeDeviceRows(deviceFlatData = []) {
-    return deviceFlatData.map((row) => {
-        const next = { ...row };
-        if (typeof next.lastTraffic === "number" && next.lastTraffic > 0) {
-            next.lastTraffic = func.prettifyEpoch(next.lastTraffic);
-        }
-        return next;
-    });
-}
-
-function normalizeAssetRows(rows = []) {
-    return rows.map((row) => {
-        const next = { ...row };
-        if (typeof next.lastSeen === "number" && next.lastSeen > 0) {
-            next.lastSeen = func.prettifyEpoch(next.lastSeen);
-        }
-        return next;
-    });
-}
-
-function normalizeAssetDevices(assetDevices = {}) {
-    const out = {};
-    Object.entries(assetDevices).forEach(([key, devices]) => {
-        out[key] = (devices || []).map((d) => ({
-            ...d,
-            lastSeen: typeof d.lastSeen === "number" && d.lastSeen > 0
-                ? func.prettifyEpoch(d.lastSeen)
-                : d.lastSeen,
-        }));
-    });
-    return out;
-}
+import observeApi from "../api";
+import settingRequests from "../../settings/api";
+import { mapMcpAuditInfoToFlyoutData, buildSkillsFlyoutData } from "./agenticPageBuilders";
 
 function normalizeViolationRows(violations = []) {
     return violations.map((row) => ({
         ...row,
         time: typeof row.time === "number" && row.time > 0 ? func.prettifyEpoch(row.time) : row.time,
     }));
+}
+
+export function aggregateViolationsByCollectionId(violationRows = []) {
+    const byCollection = {};
+    violationRows.forEach((row) => {
+        const collectionId = row.apiCollectionId;
+        if (collectionId == null) return;
+        if (!byCollection[collectionId]) {
+            byCollection[collectionId] = { critical: 0, high: 0, medium: 0, low: 0 };
+        }
+        const sev = (row.severity || "").toLowerCase();
+        if (sev.includes("crit")) byCollection[collectionId].critical += 1;
+        else if (sev.includes("high")) byCollection[collectionId].high += 1;
+        else if (sev.includes("med")) byCollection[collectionId].medium += 1;
+        else if (sev.includes("low")) byCollection[collectionId].low += 1;
+    });
+    return byCollection;
 }
 
 export function buildAgenticObserveChatMetadata(scope, data = {}) {
@@ -52,62 +39,56 @@ export function buildAgenticObserveChatMetadata(scope, data = {}) {
 }
 
 const agenticObserveApi = {
-    async fetchAgenticEndpointsData(startTimestamp, endTimestamp) {
+    async listUserAnalysis() {
         const resp = await request({
-            url: "/api/fetchAgenticEndpointsData",
+            url: "/api/listUserAnalysis",
             method: "post",
-            data: { startTimestamp, endTimestamp },
+            data: {},
         });
-        const data = resp || {};
-        return {
-            deviceFlatData: normalizeDeviceRows(data.deviceFlatData || []),
-            devicesByUsername: data.devicesByUsername || {},
-            agentRiskData: data.agentRiskData || {},
-            summary: data.summary || {},
-        };
+        return resp || [];
     },
 
-    async fetchAgenticAssetsData(startTimestamp, endTimestamp) {
-        const resp = await request({
-            url: "/api/fetchAgenticAssetsData",
-            method: "post",
-            data: { startTimestamp, endTimestamp },
-        });
-        const data = resp || {};
-        return {
-            agenticTreeData: normalizeAssetRows(data.agenticTreeData || []),
-            agenticFlatData: normalizeAssetRows(data.agenticFlatData || []),
-            assetDevices: normalizeAssetDevices(data.assetDevices || {}),
-        };
-    },
-
-    async fetchAgenticMcpFlyoutData(apiCollectionId) {
-        const id = typeof apiCollectionId === "string" ? parseInt(apiCollectionId, 10) : apiCollectionId;
-        const resp = await request({
-            url: "/api/fetchAgenticMcpFlyoutData",
-            method: "post",
-            data: { apiCollectionId: id },
-        });
-        return resp || { tools: [], resources: [], prompts: [], toolViolations: {} };
-    },
-
-    async fetchAgenticSkillsFlyoutData(apiCollectionId) {
-        const id = typeof apiCollectionId === "string" ? parseInt(apiCollectionId, 10) : apiCollectionId;
-        const resp = await request({
-            url: "/api/fetchAgenticSkillsFlyoutData",
-            method: "post",
-            data: { apiCollectionId: id },
-        });
-        return resp || { skills: [] };
-    },
-
-    async fetchAgenticViolations({ deviceId, assetId, startTimestamp = 0, endTimestamp = 0 } = {}) {
+    async fetchAgenticViolations({
+        deviceId,
+        assetId,
+        apiCollectionIds,
+        startTimestamp = 0,
+        endTimestamp = 0,
+    } = {}) {
         const resp = await request({
             url: "/api/fetchAgenticViolations",
             method: "post",
-            data: { deviceId, assetId, startTimestamp, endTimestamp },
+            data: {
+                deviceId,
+                assetId,
+                apiCollectionIds,
+                startTimestamp,
+                endTimestamp,
+            },
         });
         return normalizeViolationRows(resp?.violations || []);
+    },
+
+    async fetchMcpFlyoutData(apiCollectionId) {
+        const id = typeof apiCollectionId === "string" ? parseInt(apiCollectionId, 10) : apiCollectionId;
+        const auditRows = await observeApi.fetchMcpAuditInfoByCollection(id);
+        return mapMcpAuditInfoToFlyoutData(auditRows);
+    },
+
+    async fetchSkillsFlyoutData(apiCollectionId, collection = null) {
+        const id = typeof apiCollectionId === "string" ? parseInt(apiCollectionId, 10) : apiCollectionId;
+        let coll = collection;
+        if (!coll) {
+            const resp = await observeApi.getAllCollectionsBasic();
+            coll = (resp?.apiCollections || []).find((c) => c.id === id);
+        }
+        const apiResp = await observeApi.fetchApiInfosForCollection(id);
+        return buildSkillsFlyoutData(coll, apiResp?.apiInfoList || []);
+    },
+
+    async fetchEndpointShieldModules() {
+        const resp = await settingRequests.fetchModuleInfo({ moduleType: "MCP_ENDPOINT_SHIELD" });
+        return resp?.moduleInfos || [];
     },
 };
 

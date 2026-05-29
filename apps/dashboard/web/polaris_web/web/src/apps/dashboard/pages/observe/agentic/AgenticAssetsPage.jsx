@@ -11,7 +11,10 @@ import AgenticAssetFlyout from "./AgenticAssetFlyout";
 import { TYPE_STYLES, SEVERITY_COLORS, getRiskColor } from "./agenticStyles";
 import { getDomainForFavicon } from "./mcpClientHelper";
 import SpinnerCentered from "@/apps/dashboard/components/progress/SpinnerCentered";
-import agenticObserveApi from "./agenticObserveApi";
+import api from "../api";
+import agenticObserveApi, { aggregateViolationsByCollectionId } from "./agenticObserveApi";
+import { buildAgenticAssetsPageData, buildUserAnalysisLookup } from "./constants";
+import { fetchEndpointShieldUserMetadata } from "../api_collections/endpointShieldHelper";
 
 ModuleRegistry.registerModules([AllCommunityModule, AllEnterpriseModule]);
 
@@ -93,9 +96,17 @@ function ViolationsCellRenderer({ value }) {
     );
 }
 
-function InteractionsCellRenderer({ value }) {
+function InteractionsCellRenderer({ value, data }) {
     if (value == null) return <span style={{ color: "#C4C7CB" }}>—</span>;
-    return <span style={{ fontSize: 12, color: "#202223" }}>{value.toLocaleString("en-IN")}</span>;
+    const detail = data?.aiInteractionsDetail;
+    const title = detail
+        ? `Input: ${Number(detail.totalInputTokens || 0).toLocaleString("en-IN")} · Output: ${Number(detail.totalOutputTokens || 0).toLocaleString("en-IN")}`
+        : undefined;
+    return (
+        <span style={{ fontSize: 12, color: "#202223" }} title={title}>
+            {Number(value).toLocaleString("en-IN")}
+        </span>
+    );
 }
 
 function GroupCellRenderer({ data }) {
@@ -182,7 +193,7 @@ const COL_DEFS = [
     {
         field: "aiInteractions",
         headerName: "AI Interactions",
-        headerTooltip: "Number of discovered API endpoints (ApiInfo records) linked to this asset's collections.",
+        headerTooltip: "Total tokens from UserAnalysisData (input + output) across devices using this asset.",
         width: 150,
         filter: false,
         cellRenderer: InteractionsCellRenderer,
@@ -305,11 +316,45 @@ export default function AgenticAssetsPage() {
         (async () => {
             try {
                 setLoading(true);
-                const data = await agenticObserveApi.fetchAgenticAssetsData(0, 0);
+                const [
+                    apiCollectionsResp,
+                    trafficInfoResp,
+                    riskScoreResp,
+                    sensitiveInfoResp,
+                    shieldResult,
+                    violationRows,
+                    userAnalysisList,
+                ] = await Promise.all([
+                    api.getAllCollectionsBasic(),
+                    api.getLastTrafficSeen(),
+                    api.getRiskScoreInfo(),
+                    api.getSensitiveInfoForCollections(),
+                    fetchEndpointShieldUserMetadata(),
+                    agenticObserveApi.fetchAgenticViolations({}),
+                    agenticObserveApi.listUserAnalysis(),
+                ]);
+
                 if (!isMountedRef.current) return;
-                setAgenticTreeData(data.agenticTreeData);
-                setAgenticFlatData(data.agenticFlatData);
-                setAssetDevices(data.assetDevices);
+
+                const collections = apiCollectionsResp?.apiCollections || [];
+                const trafficMap = trafficInfoResp || {};
+                const riskScoreMap = riskScoreResp?.riskScoreOfCollectionsMap || {};
+                const sensitiveMap = sensitiveInfoResp?.sensitiveSubtypesInCollection || {};
+                const { usernameMap = {}, userMetadataMap = {} } = shieldResult || {};
+                const violationsByCollectionId = aggregateViolationsByCollectionId(violationRows);
+                const analysisByKey = buildUserAnalysisLookup(userAnalysisList);
+
+                const pageData = buildAgenticAssetsPageData(
+                    collections,
+                    trafficMap,
+                    riskScoreMap,
+                    sensitiveMap,
+                    { usernameMap, userMetadataMap, violationsByCollectionId, analysisByKey },
+                );
+
+                setAgenticTreeData(pageData.agenticTreeData);
+                setAgenticFlatData(pageData.agenticFlatData);
+                setAssetDevices(pageData.assetDevices);
             } catch {
                 if (isMountedRef.current) {
                     setAgenticTreeData([]);

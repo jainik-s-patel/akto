@@ -14,7 +14,9 @@ import DeviceFlyout from "./DeviceFlyout";
 import McpFlyout from "./McpFlyout";
 import SpinnerCentered from "@/apps/dashboard/components/progress/SpinnerCentered";
 import { TYPE_STYLES, SEVERITY_COLORS, getRiskColor } from "./agenticStyles";
-import agenticObserveApi from "./agenticObserveApi";
+import agenticObserveApi, { aggregateViolationsByCollectionId } from "./agenticObserveApi";
+import { buildDeviceEndpointsPageData } from "./agenticPageBuilders";
+import api from "../api";
 
 ModuleRegistry.registerModules([AllCommunityModule, AllEnterpriseModule]);
 
@@ -539,12 +541,33 @@ export default function DeviceEndpoints() {
         (async () => {
             try {
                 setLoading(true);
-                const data = await agenticObserveApi.fetchAgenticEndpointsData(0, 0);
+                const [
+                    apiCollectionsResp,
+                    trafficInfoResp,
+                    riskScoreResp,
+                    moduleInfos,
+                    violationRows,
+                ] = await Promise.all([
+                    api.getAllCollectionsBasic(),
+                    api.getLastTrafficSeen(),
+                    api.getRiskScoreInfo(),
+                    agenticObserveApi.fetchEndpointShieldModules(),
+                    agenticObserveApi.fetchAgenticViolations({}),
+                ]);
                 if (!isMountedRef.current) return;
-                setDeviceFlatData(data.deviceFlatData);
-                setAgentRiskData(data.agentRiskData);
-                setDevicesByUsername(data.devicesByUsername);
-                setSummary(data.summary);
+                const pageData = buildDeviceEndpointsPageData(
+                    apiCollectionsResp?.apiCollections || [],
+                    trafficInfoResp || {},
+                    riskScoreResp?.riskScoreOfCollectionsMap || {},
+                    {
+                        moduleInfos,
+                        violationsByCollectionId: aggregateViolationsByCollectionId(violationRows),
+                    },
+                );
+                setDeviceFlatData(pageData.deviceFlatData);
+                setAgentRiskData(pageData.agentRiskData);
+                setDevicesByUsername(pageData.devicesByUsername);
+                setSummary(pageData.summary);
             } catch {
                 if (isMountedRef.current) {
                     setDeviceFlatData([]);

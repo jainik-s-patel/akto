@@ -448,7 +448,7 @@ export default function McpFlyout({ agent, device, show, onClose, onDeviceClick 
         let cancelled = false;
         (async () => {
             try {
-                const data = await agenticObserveApi.fetchAgenticMcpFlyoutData(collectionId);
+                const data = await agenticObserveApi.fetchMcpFlyoutData(collectionId);
                 if (cancelled) return;
                 const toolViolations = data.toolViolations || {};
                 const tools = (data.tools || []).map((t) => ({
