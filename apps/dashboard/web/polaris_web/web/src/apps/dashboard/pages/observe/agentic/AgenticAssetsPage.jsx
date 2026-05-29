@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useRef } from "react";
+import React, { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { ModuleRegistry, AllCommunityModule } from "ag-grid-community";
 import { LicenseManager, AllEnterpriseModule } from "ag-grid-enterprise";
@@ -10,16 +10,14 @@ import PageWithMultipleCards from "@/apps/dashboard/components/layouts/PageWithM
 import AgenticAssetFlyout from "./AgenticAssetFlyout";
 import { TYPE_STYLES, SEVERITY_COLORS, getRiskColor } from "./agenticStyles";
 import { getDomainForFavicon } from "./mcpClientHelper";
-import { AGENTIC_TREE_DATA, AGENTIC_FLAT_DATA } from "./agenticDummyData";
+import SpinnerCentered from "@/apps/dashboard/components/progress/SpinnerCentered";
+import agenticObserveApi from "./agenticObserveApi";
 
 ModuleRegistry.registerModules([AllCommunityModule, AllEnterpriseModule]);
 
 LicenseManager.setLicenseKey(
     "[TRIAL]_this_{AG_Charts_and_AG_Grid}_Enterprise_key_{AG-129492}_is_granted_for_evaluation_only___Use_in_production_is_not_permitted___Please_report_misuse_to_legal@ag-grid.com___For_help_with_purchasing_a_production_key_please_contact_info@ag-grid.com___You_are_granted_a_{Single_Application}_Developer_License_for_one_application_only___All_Front-End_JavaScript_developers_working_on_the_application_would_need_to_be_licensed___This_key_will_deactivate_on_{18 June 2026}____[v3]_[0102]_MTc4MTczNzIwMDAwMA==d27c8a4487e577f42d9980e95824f43c"
 );
-
-// parent-only rows (path.length === 1)
-const FLAT_ROW_DATA = AGENTIC_TREE_DATA.filter(r => r.path.length === 1);
 
 // ─── Icon helpers ─────────────────────────────────────────────────────────────
 
@@ -184,6 +182,7 @@ const COL_DEFS = [
     {
         field: "aiInteractions",
         headerName: "AI Interactions",
+        headerTooltip: "Number of discovered API endpoints (ApiInfo records) linked to this asset's collections.",
         width: 150,
         filter: false,
         cellRenderer: InteractionsCellRenderer,
@@ -226,29 +225,31 @@ const DEFAULT_COL_DEF = {
 
 // ─── Table section ────────────────────────────────────────────────────────────
 
-function TableSection() {
+function TableSection({ agenticTreeData, agenticFlatData, assetDevices }) {
     const [flyout, setFlyout] = useState(null);
     const gridRef = useRef(null);
 
-    // Auto-open flyout when arriving from DeviceFlyout via ?asset= param
+    const flatRowData = useMemo(
+        () => agenticTreeData.filter((r) => r.path?.length === 1),
+        [agenticTreeData]
+    );
+
     useEffect(() => {
         const params    = new URLSearchParams(window.location.search);
         const assetName = params.get("asset");
         if (!assetName) return;
-        // Check parent rows in table first
-        const row  = FLAT_ROW_DATA.find(r => r.name === assetName || r.path[0] === assetName);
-        // Also check AGENTIC_FLAT_DATA directly — covers child assets (e.g. kubernetes-mcp)
+        const row  = flatRowData.find((r) => r.name === assetName || r.path[0] === assetName);
         const flat = row
-            ? (AGENTIC_FLAT_DATA.find(a => a.id === row.path[0]) || { ...row, id: row.path[0] })
-            : AGENTIC_FLAT_DATA.find(a => a.name === assetName || a.id === assetName);
+            ? (agenticFlatData.find((a) => a.id === row.path[0]) || { ...row, id: row.path[0] })
+            : agenticFlatData.find((a) => a.name === assetName || a.id === assetName);
         if (flat) setFlyout(flat);
-    }, []);
+    }, [flatRowData, agenticFlatData]);
 
     const handleRowClick = useCallback((e) => {
         if (!e.data) return;
-        const flat = AGENTIC_FLAT_DATA.find(a => a.id === e.data.path?.[0]) || { ...e.data, id: e.data.path?.[0] };
+        const flat = agenticFlatData.find((a) => a.id === e.data.path?.[0]) || { ...e.data, id: e.data.path?.[0] };
         setFlyout(flat);
-    }, []);
+    }, [agenticFlatData]);
 
     const handleClose             = useCallback(() => setFlyout(null), []);
     // Fix 3: when a component inside the flyout navigates to another asset, update the active flyout
@@ -259,7 +260,7 @@ function TableSection() {
         <>
             <AgGridTable
                 gridRef={gridRef}
-                rowData={FLAT_ROW_DATA}
+                rowData={flatRowData}
                 columnDefs={COL_DEFS}
                 defaultColDef={DEFAULT_COL_DEF}
                 height={800}
@@ -283,6 +284,9 @@ function TableSection() {
                 show={flyout !== null}
                 onClose={handleClose}
                 onNavigateToAsset={handleNavigateToAsset}
+                agenticTreeData={agenticTreeData}
+                agenticFlatData={agenticFlatData}
+                assetDevices={assetDevices}
             />
         </>
     );
@@ -291,6 +295,49 @@ function TableSection() {
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AgenticAssetsPage() {
+    const [loading, setLoading] = useState(true);
+    const [agenticTreeData, setAgenticTreeData] = useState([]);
+    const [agenticFlatData, setAgenticFlatData] = useState([]);
+    const [assetDevices, setAssetDevices] = useState({});
+
+    useEffect(() => {
+        const isMountedRef = { current: true };
+        (async () => {
+            try {
+                setLoading(true);
+                const data = await agenticObserveApi.fetchAgenticAssetsData(0, 0);
+                if (!isMountedRef.current) return;
+                setAgenticTreeData(data.agenticTreeData);
+                setAgenticFlatData(data.agenticFlatData);
+                setAssetDevices(data.assetDevices);
+            } catch {
+                if (isMountedRef.current) {
+                    setAgenticTreeData([]);
+                    setAgenticFlatData([]);
+                    setAssetDevices({});
+                }
+            } finally {
+                if (isMountedRef.current) setLoading(false);
+            }
+        })();
+        return () => { isMountedRef.current = false; };
+    }, []);
+
+    if (loading) {
+        return (
+            <PageWithMultipleCards
+                title={
+                    <TitleWithInfo
+                        tooltipContent="All agentic assets observed across your environment — AI Agents, MCP Servers, LLMs, and Skills."
+                        titleText="Agentic assets"
+                    />
+                }
+                isFirstPage={true}
+                components={[<SpinnerCentered key="loading" />]}
+            />
+        );
+    }
+
     return (
         <PageWithMultipleCards
             title={
@@ -300,7 +347,14 @@ export default function AgenticAssetsPage() {
                 />
             }
             isFirstPage={true}
-            components={[<TableSection key="table" />]}
+            components={[
+                <TableSection
+                    key="table"
+                    agenticTreeData={agenticTreeData}
+                    agenticFlatData={agenticFlatData}
+                    assetDevices={assetDevices}
+                />,
+            ]}
         />
     );
 }
